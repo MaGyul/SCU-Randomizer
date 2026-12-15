@@ -14,6 +14,136 @@ switch (args[0])
     case "roundtrip" when args.Length >= 3: return Roundtrip(args[1], args[2]);
     case "dump-json" when args.Length >= 3: return DumpJson(args[1], args[2], args.Length > 3 && args[3] == "shift");
     case "validate-level": return ValidateLevel(args[1]);
+    case "props" when args.Length >= 3:
+    {
+        // scu props <umap> <exportName>: top-level property names/types of an export
+        var a = Asset.Load(args[1]);
+        foreach (var e in a.Exports.Where(x => x.ObjectName.ToString() == args[2]))
+        {
+            Console.WriteLine($"{e.GetType().Name} {e.ObjectName} class={a.ObjectName(e.ClassIndex.Index)}");
+            if (e is UAssetAPI.ExportTypes.NormalExport n)
+                foreach (var p in n.Data) Console.WriteLine($"  {p.Name} {p.GetType().Name} {(p is UAssetAPI.PropertyTypes.Objects.ArrayPropertyData ap ? "n=" + ap.Value.Length : "")}");
+        }
+        return 0;
+    }
+    case "tiles" when args.Length >= 2:
+    {
+        // scu tiles <umap>: TiledPoint* and ArireRoot_* actors with their file pose (root component RelativeLocation/Rotation)
+        var a = Asset.Load(args[1]);
+        var rows = new List<(string Name, double X, double Y, double Z, double Yaw)>();
+        for (int i = 1; i <= a.Exports.Count; i++)
+        {
+            var e = a.Exports[i - 1];
+            var n = e.ObjectName.ToString();
+            if (!n.StartsWith("TiledPoint") && !n.StartsWith("ArireRoot_") || e is not UAssetAPI.ExportTypes.NormalExport) continue;
+            int rc = Props.Ref(e, "RootComponent");
+            double x = 0, y = 0, z = 0, yaw = 0;
+            if (rc > 0)
+            {
+                var p = Props.Of(a.Export(rc));
+                if (p.TryGetValue("RelativeLocation", out var loc) && loc is UAssetAPI.PropertyTypes.Structs.StructPropertyData ls && ls.Value.FirstOrDefault() is UAssetAPI.PropertyTypes.Structs.VectorPropertyData v) { x = v.Value.X; y = v.Value.Y; z = v.Value.Z; }
+                if (p.TryGetValue("RelativeRotation", out var rot) && rot is UAssetAPI.PropertyTypes.Structs.StructPropertyData rs && rs.Value.FirstOrDefault() is UAssetAPI.PropertyTypes.Structs.RotatorPropertyData r) yaw = r.Value.Yaw;
+            }
+            rows.Add((n, x, y, z, yaw));
+        }
+        foreach (var r in rows.OrderBy(r => r.Name)) Console.WriteLine($"{r.Name,-28} {r.X,9:0} {r.Y,9:0} {r.Z,7:0} yaw={r.Yaw:0}");
+        return 0;
+    }
+    case "actors" when args.Length >= 2:
+    {
+        // scu actors <umap>: every actor with a root component: class, name, root location/scale/yaw, attach parent, mesh (StaticMeshActor)
+        var a = Asset.Load(args[1]);
+        for (int i = 1; i <= a.Exports.Count; i++)
+        {
+            var e = a.Exports[i - 1];
+            if (e is not UAssetAPI.ExportTypes.NormalExport) continue;
+            int rc = Props.Ref(e, "RootComponent");
+            if (rc <= 0) continue;
+            var p = Props.Of(a.Export(rc));
+            double x = 0, y = 0, z = 0, yaw = 0, sx = 1, sy = 1, sz = 1;
+            if (p.TryGetValue("RelativeLocation", out var loc) && loc is UAssetAPI.PropertyTypes.Structs.StructPropertyData ls && ls.Value.FirstOrDefault() is UAssetAPI.PropertyTypes.Structs.VectorPropertyData v) { x = v.Value.X; y = v.Value.Y; z = v.Value.Z; }
+            if (p.TryGetValue("RelativeRotation", out var rot) && rot is UAssetAPI.PropertyTypes.Structs.StructPropertyData rs && rs.Value.FirstOrDefault() is UAssetAPI.PropertyTypes.Structs.RotatorPropertyData r) yaw = r.Value.Yaw;
+            if (p.TryGetValue("RelativeScale3D", out var sc) && sc is UAssetAPI.PropertyTypes.Structs.StructPropertyData ss && ss.Value.FirstOrDefault() is UAssetAPI.PropertyTypes.Structs.VectorPropertyData sv) { sx = sv.Value.X; sy = sv.Value.Y; sz = sv.Value.Z; }
+            int parent = Props.Ref(a.Export(rc), "AttachParent");
+            string mesh = "";
+            int smc = Props.Ref(e, "StaticMeshComponent");
+            if (smc > 0) { int m = Props.Ref(a.Export(smc), "StaticMesh"); if (m < 0) mesh = a.ObjectName(m); }
+            string cls = a.ObjectName(e.ClassIndex.Index);
+            string par = parent > 0 ? (a.Export(parent).OuterIndex.Index > 0 ? a.Export(a.Export(parent).OuterIndex.Index).ObjectName.ToString() : "?") : "";
+            Console.WriteLine($"{x,9:0} {y,9:0} {z,7:0} yaw={yaw,5:0} s=({sx:0.##},{sy:0.##},{sz:0.##}) {cls} {e.ObjectName}{(par != "" ? " ^" + par : "")}{(mesh != "" ? " mesh=" + mesh : "")}");
+        }
+        return 0;
+    }
+    case "door-types" when args.Length >= 2:
+    {
+        // scu door-types <maps dir>: per stage, swing door (BP_DoorActor_Push) DoorType counts and their component meshes
+        foreach (var (stage, package) in HostComposer.Assets)
+        {
+            var a = Asset.Load(Path.Combine(args[1], package + ".umap"));
+            var counts = new Dictionary<string, int>();
+            for (int i = 1; i <= a.Exports.Count; i++)
+            {
+                var e = a.Exports[i - 1];
+                if (e is not UAssetAPI.ExportTypes.NormalExport ne || a.ObjectName(e.ClassIndex.Index) != "BP_DoorActor_Push_C") continue;
+                var p = Props.Of(ne);
+                int type = p.TryGetValue("DoorType", out var dt) && dt is UAssetAPI.PropertyTypes.Objects.IntPropertyData ip ? ip.Value : 1;
+                var meshes = string.Join(",", a.Exports.Where(c => c.OuterIndex.Index == i && c is UAssetAPI.ExportTypes.NormalExport)
+                    .Select(c => (c.ObjectName.ToString(), Props.Of(c).TryGetValue("StaticMesh", out var sm) && sm is UAssetAPI.PropertyTypes.Objects.ObjectPropertyData so && so.Value.Index != 0 ? a.ObjectName(so.Value.Index) : null))
+                    .Where(x => x.Item2 != null).Select(x => x.Item1 + "=" + x.Item2));
+                var key = $"type {type}: {meshes}";
+                counts[key] = counts.GetValueOrDefault(key) + 1;
+            }
+            Console.WriteLine(stage);
+            foreach (var (k, n) in counts) Console.WriteLine($"  x{n} {k}");
+        }
+        return 0;
+    }
+    case "survey-looks" when args.Length >= 3:
+    {
+        // scu survey-looks <dir with Random5x5/Extra5x5/Stage5x5/Stage6x5.umap> <out.json>: per stage, materials on each room static mesh
+        var survey = LookSurvey.Run(args[1]);
+        File.WriteAllText(args[2], LookSurvey.Json(survey));
+        var table = LookSurvey.Dominant(survey);
+        var tablePath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[2]))!, "SCULooks.json");
+        File.WriteAllText(tablePath, LookSurvey.Json(table));
+        Console.WriteLine($"meshes={survey.Count} -> {args[2]}; look table meshes={table.Count} -> {tablePath}");
+        return 0;
+    }
+    case "split-rooms" when args.Length >= 4:
+    {
+        // scu split-rooms <base.umap[;base2.umap...]> <slots: X3,T1 | all> <outDir> [<randomizerRoot with tools/repak> <out.pak>]
+        // SCU: each district as its own level package (/Game/SCU/Rooms/SCURoom_<base>_<slot>), packed into a pak that replaces no game file.
+        // Several base maps (';') go into one manifest and one pak.
+        var total = Stopwatch.StartNew();
+        var mapsDir = Path.Combine(args[3], "rooms");
+        var results = new List<RoomSplitResult>();
+        foreach (var src in args[1].Split(';', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var slot in args[2] == "all" ? HostComposer.Roots(Asset.Load(src)).Keys.OrderBy(k => k).ToList() : args[2].Split(',').ToList())
+        {
+            var sw = Stopwatch.StartNew();
+            var r = RoomSplit.Run(src, slot, mapsDir);
+            results.Add(r);
+            Console.WriteLine($"{r.Package}: actors={r.RoomActors} exports={r.Exports} removed={r.RemovedExports} at=({r.X:F0},{r.Y:F0},{r.Z:F0}) yaw={r.Yaw:F0} nulledRefs={r.NulledRefs} " +
+                $"umap={new FileInfo(r.Umap).Length / 1024}KB uexp={new FileInfo(r.Uexp).Length / 1024}KB {sw.Elapsed.TotalSeconds:F1}s");
+            foreach (var s in r.NulledSamples) Console.WriteLine("    nulled " + s);
+            Console.WriteLine($"    look ({r.SourceStage}): " + string.Join(" ", r.Looks.Select(kv => $"{kv.Key}={kv.Value.Count}")));
+        }
+        var manifest = Path.Combine(args[3], "rooms.json");
+        File.WriteAllText(manifest, RoomSplit.ManifestJson(results));
+        if (args.Length >= 6)
+        {
+            var files = new Dictionary<string, string>();
+            foreach (var r in results)
+            {
+                files[RoomSplit.ContentDirectory + r.Package + ".umap"] = r.Umap;
+                files[RoomSplit.ContentDirectory + r.Package + ".uexp"] = r.Uexp;
+            }
+            var sha = PakTools.PackMaps(args[4], args[5], files, Path.Combine(args[3], "stage"));
+            Console.WriteLine($"pak {args[5]} size={new FileInfo(args[5]).Length} sha256={sha}");
+        }
+        Console.WriteLine($"manifest {manifest}  total {total.Elapsed.TotalSeconds:F1}s");
+        return 0;
+    }
     case "inspect" when args.Length >= 3:
     {
         var a = Asset.Load(args[1]);
@@ -133,7 +263,8 @@ switch (args[0])
     }
     case "build":
     {
-        // scu build --randomizer <dir> --game <dir> --out <dir> [--cache dir] [--stages a,b] [--bases cicada,..] [--profiles original] [--parallel n] [--work dir] [--keep-work] [--base-maps dir]
+        // scu build --randomizer <dir> --game <dir> --out <dir> [--cache dir] [--stages a,b] [--bases cicada,..] [--profiles original] [--parallel n] [--work dir] [--keep-work] [--base-maps dir] [--rooms]
+        // --rooms: also the grid room pak (Kageroh-SCURooms_0_P.pak) and its manifest (SCURooms.json) in --out
         string Opt(string name, string? fallback = null)
         {
             int i = Array.IndexOf(args, name);
@@ -145,7 +276,7 @@ switch (args[0])
         return Builder.Run(new BuildOptions(Opt("--randomizer"), Opt("--game"), Opt("--out"),
             List(Opt("--stages", string.Join(',', Builder.AllStages))), bases, List(Opt("--profiles", "original")),
             args.Contains("--work") ? Opt("--work") : null, args.Contains("--keep-work"), int.Parse(Opt("--parallel", "1")), !args.Contains("--no-validate"), args.Contains("--strict-verify"),
-            args.Contains("--cache") ? Opt("--cache") : null, args.Contains("--base-maps") ? Opt("--base-maps") : null));
+            args.Contains("--cache") ? Opt("--cache") : null, args.Contains("--base-maps") ? Opt("--base-maps") : null, args.Contains("--rooms")));
     }
     case "multi-pack":
     {

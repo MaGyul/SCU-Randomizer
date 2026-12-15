@@ -50,6 +50,9 @@ public static class DistrictLook
         ["Zashikirou_Wall"] = new[] { (Wood, "panel") },
     };
 
+    /// <summary>SCU (room umaps): material slot roles of the wall meshes (mesh short name -> per slot (default material, role)).</summary>
+    public static IReadOnlyDictionary<string, (string Path, string Role)[]> WallSlotRoles => WallSlots;
+
     static readonly Dictionary<string, (string Path, string Role)[]> DoorMeshSlots = new()
     {
         ["WoodDoor"] = new[] { (Wood, "door_wood"), (Wood, "door_wood") },
@@ -163,6 +166,19 @@ public static class DistrictLook
         return (slots, targets);
     }
 
+    /// <summary>
+    /// SCU (room umaps): the runtime material targets (component export -> slot -> material path) that keep <paramref name="actors"/>
+    /// in their own stage's look when the room is placed into <paramref name="hostStage"/>. Computes without changing the package.
+    /// Unlike the superset pak, nothing is baked into the package, so targets that the pak bakes (for example soul racks) are runtime targets here.
+    /// </summary>
+    public static Dictionary<int, SortedDictionary<int, string>> RuntimeTargetsFor(Asset a, IEnumerable<int> actors, string sourceStage, string hostStage)
+    {
+        var styles = actors.ToDictionary(i => i, _ => sourceStage);
+        var state = new State(a, hostStage, styles) { DryRun = true };
+        state.Run();
+        return state.RuntimeTargets.ToDictionary(kv => kv.Key, kv => kv.Value);
+    }
+
     // ---- entry point (scu_map_patch.district_look_data) ----
 
     public static (Asset Data, LookSummary? Summary) Apply(Asset data, string baseStage)
@@ -198,6 +214,7 @@ public static class DistrictLook
         readonly Dictionary<int, string?> _paths = new();
         public SortedDictionary<int, SortedDictionary<int, string>> RuntimeTargets = new();
         public bool HelperInstalled;
+        public bool DryRun;   // SCU room umaps: only fill RuntimeTargets, change nothing
         public int ChangedDoorLeaves, ChangedDoorWalls, ChangedFurniture;
 
         public State(Asset a, string baseStage, Dictionary<int, string> styles)
@@ -333,7 +350,7 @@ public static class DistrictLook
                 var after = targets.Values.ToList();
                 bool changed = !before.SequenceEqual(after);
                 RuntimeTargets[index] = targets;
-                if (!changed) continue;
+                if (!changed || DryRun) continue;
                 var refs = targets.ToDictionary(kv => kv.Key, kv => MaterialRef(kv.Value));
                 var ne = (NormalExport)export;
                 var arr = EnsureOverrides(ne);
@@ -393,6 +410,11 @@ public static class DistrictLook
                 var target = componentStyle == "soul" && actorClass == "/Game/Blueprints/Items/BP_Rack.BP_Rack_C" ? VineBase : beforePath;
                 if (_baseStage == "soul" && componentStyle != "soul" && actorClass == "/Game/Blueprints/Items/BP_Rack.BP_Rack_C")
                     RuntimeTargets[index] = new SortedDictionary<int, string> { [slot] = target };
+                if (DryRun)
+                {
+                    if (beforePath != target) RuntimeTargets[index] = new SortedDictionary<int, string> { [slot] = target };
+                    continue;
+                }
                 if (beforePath == target) continue;
                 int r = MaterialRef(target);
                 var arr = EnsureOverrides(ne);
@@ -408,6 +430,7 @@ public static class DistrictLook
                 ChangedFurniture++;
                 foreach (var n in new[] { "OverrideMaterials", "ArrayProperty", "ObjectProperty" }) AddName(n);
             }
+            if (DryRun) return;
             Compose.UpdateGenerations(_a);
             if (RuntimeTargets.Count > 0) HelperInstalled = StyleRuntime.Install(_a, RuntimeTargets);
         }

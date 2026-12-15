@@ -7,7 +7,7 @@ namespace Scu.Core;
 
 public sealed record BuildOptions(string Randomizer, string Game, string Out, string[] Stages, string[] Bases, string[] Profiles,
     string? Work = null, bool KeepWork = false, int Parallel = 1, bool Validate = true, bool StrictVerify = false, string? Cache = null,
-    string? BaseMaps = null);
+    string? BaseMaps = null, bool Rooms = false);
 
 public sealed class BuildException : Exception
 {
@@ -224,6 +224,17 @@ public static class Builder
                 difficultyPak = JsonSerializer.SerializeToNode(new { pak = dp.Pak, sha256 = dp.Sha256, size = dp.Size, members = dp.Members, rulesRevision = dp.RulesRevision });
                 difficultyMapsPak = JsonSerializer.SerializeToNode(new { pak = dm.Pak, sha256 = dm.Sha256, size = dm.Size, members = dm.Members, rulesRevision = dm.RulesRevision });
             }
+            // grid rooms (SUC map shuffle grid copies): every district of the base maps as its own level package, in a pak that replaces no game file
+            JsonNode? roomsPak = null;
+            if (o.Rooms)
+            {
+                Progress("rooms", "격자 구역 만드는 중", 98);
+                var finalRooms = Path.Combine(o.Out, RoomSplit.PakName);
+                var manifest = Path.Combine(o.Out, RoomSplit.ManifestName);
+                var list = RoomSplit.BuildAll(o.Randomizer, Path.Combine(work, "grid"), finalRooms, manifest,
+                    (n, total) => Emit("progress", ("stage", "rooms"), ("message", $"격자 구역 {n}/{total}"), ("percent", 98), ("detail", $"{n}/{total}")));
+                roomsPak = JsonSerializer.SerializeToNode(new { pak = finalRooms, sha256 = Sha(finalRooms), size = new FileInfo(finalRooms).Length, manifest, count = list.Count });
+            }
             var original = (JsonObject)made["original"]!;
             var rooms = new JsonObject
             {
@@ -239,7 +250,7 @@ public static class Builder
             var result = new JsonObject
             {
                 ["ok"] = true, ["pak"] = original["pak"]!.DeepClone(), ["sha256"] = original["sha256"]!.DeepClone(), ["size"] = original["size"]!.DeepClone(),
-                ["paks"] = made, ["difficultyPak"] = difficultyPak, ["difficultyMapsPak"] = difficultyMapsPak,
+                ["paks"] = made, ["difficultyPak"] = difficultyPak, ["difficultyMapsPak"] = difficultyMapsPak, ["roomsPak"] = roomsPak,
                 ["members"] = JsonSerializer.SerializeToNode(members), ["randomizerRelease"] = ReadRelease(o.Randomizer), ["rooms"] = rooms,
                 ["bases"] = JsonSerializer.SerializeToNode(o.Bases), ["workerStats"] = new JsonArray(), ["districtLook"] = looks,
                 ["seconds"] = Math.Round(started.Elapsed.TotalSeconds, 1), ["validated"] = o.Validate, ["validateSeconds"] = Math.Round(validateSeconds, 1),
