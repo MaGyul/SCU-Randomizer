@@ -75,6 +75,11 @@ public static class LookSurvey
                 if (top.Count < minShare * total || total < minUses) continue;
                 row[stage] = top.Materials.Length == 0 ? Array.Empty<string>() : top.Materials.Split('|');
             }
+            // a stage that leaves this mesh at its default materials needs no count: SUC resets such slots (for example Cicada's few
+            // handrails, so blood handrails from Soul rooms turn back to plain wood in a Cicada map). Wall meshes get the role fallback below instead.
+            var isWall = DistrictLook.WallSlotRoles.ContainsKey(mesh[(mesh.LastIndexOf('.') + 1)..]);
+            foreach (var (stage, uses) in byStage)
+                if (!isWall && !row.ContainsKey(stage) && uses[0].Materials.Length == 0 && uses[0].Count >= minShare * uses.Sum(u => u.Count)) row[stage] = Array.Empty<string>();
             if (row.Count >= 2) table[mesh] = row;
         }
         // a stage with too few uses is left out above; drop the rows of wall meshes such a stage had so the fallback recomputes them
@@ -90,6 +95,9 @@ public static class LookSurvey
             foreach (var (stage, mats) in row)
                 for (int i = 0; i < slots.Length; i++)
                 {
+                    // JinjyaWall_1's first slot is the wall's outer boards, which Abyss paints red with the panel: it would make every fallback frame red
+                    // (Sanctuary windows JinjyaWall_5, Cicada's round window JinjyaWall_1-2 in an Abyss map). Frames come from the other walls.
+                    if (shortName == "JinjyaWall_1" && slots[i].Role == "frame") continue;
                     var material = i < mats.Length && mats[i].Length > 0 ? mats[i] : slots[i].Path;
                     if (!roles.TryGetValue(stage, out var byRole)) roles[stage] = byRole = new();
                     if (!byRole.TryGetValue(slots[i].Role, out var votes)) byRole[slots[i].Role] = votes = new();
@@ -124,12 +132,56 @@ public static class LookSurvey
         }
         // Sanctuary has (almost) no swing doors either (its swing doors are another door, DoorType 2): paint the swing door's wall
         // (JinjyaWall_2) like Sanctuary's own JinjyaWall_2 and keep the door itself.
+        // Soul paints the swing door's wall like its own JinjyaWall_2 too (Sanctuary doors in Soul get blood walls, not only a blood door).
+        // Cicada and Abyss recolor their swing doors at BeginPlay: their columns stay default, so SUC only resets other stages' paint there.
         var wall2 = table.Keys.FirstOrDefault(k => k.EndsWith(".JinjyaWall_2", StringComparison.Ordinal));
-        if (wall2 != null && table[wall2].TryGetValue("sanctuary", out var sanctuaryWall2))
-            table["BP_DoorActor_Push_C:Mesh_Wall"] = new() { ["sanctuary"] = sanctuaryWall2 };
+        if (wall2 != null)
+        {
+            var pushWall = new Dictionary<string, string[]> { ["cicada"] = Array.Empty<string>(), ["abyss"] = Array.Empty<string>() };
+            foreach (var stage in new[] { "soul", "sanctuary" }) if (table[wall2].TryGetValue(stage, out var m)) pushWall[stage] = m;
+            table["BP_DoorActor_Push_C:Mesh_Wall"] = pushWall;
+        }
+        // Pieces only Soul paints with blood (WoodFence_250x200 struts, WoodPanel ramps) have no row: in other stages they take that stage's wall frame.
+        string FrameOf(string stage) => roles.TryGetValue(stage, out var r) && r.TryGetValue("frame", out var v) ? v.OrderByDescending(x => x.Value).First().Key : FrameMaterial;
+        foreach (var (mesh, byStage) in survey)
+        {
+            if (table.ContainsKey(mesh) || !byStage.TryGetValue("soul", out var soulUses) || soulUses[0].Count < 3) continue;
+            var soulMats = soulUses[0].Materials.Split('|');
+            if (!soulMats.All(m => m == vineBase)) continue;
+            var row = new Dictionary<string, string[]> { ["soul"] = soulMats };
+            foreach (var stage in stages) if (stage != "soul") row[stage] = soulMats.Select(_ => FrameOf(stage)).ToArray();
+            table[mesh] = row;
+        }
         table["BP_DoorActor_Push_C:Mesh_Door"] = new() { ["soul"] = new[] { vineBase, vineLattice, vineBase, "" } };
         table["BP_DoorActor_Push_C:WoodDoor4_DM"] = new() { ["soul"] = new[] { vineBase, vineLattice, vineBase, "", vineBase } };
         return table;
+    }
+
+    /// <summary>
+    /// Other combinations a stage uses often (at least <paramref name="minUses"/> times) besides its dominant one, as "variant:&lt;mesh&gt;" rows:
+    /// stage -> joined material lists ("a|b", trailing defaults dropped). SUC's "follow map design" repaints those too (Sanctuary walls with
+    /// a frame, M_Flam1|M_SikkuiWhite, are a quarter of its walls). Rare combinations stay special pieces. Older SUC skips these rows (no mesh has that name).
+    /// </summary>
+    const string FrameMaterial = "/Game/Arcitectuers/M_Flam1.M_Flam1";
+
+    public static Dictionary<string, Dictionary<string, string[]>> Variants(Dictionary<string, Dictionary<string, List<Usage>>> survey,
+        Dictionary<string, Dictionary<string, string[]>> table, int minUses = 10)
+    {
+        static string Joined(string materials) => materials.TrimEnd('|');
+        var variants = new Dictionary<string, Dictionary<string, string[]>>();
+        foreach (var (mesh, byStage) in survey)
+        {
+            if (!table.TryGetValue(mesh, out var row)) continue;
+            var outRow = new Dictionary<string, string[]>();
+            foreach (var (stage, uses) in byStage)
+            {
+                var dominant = row.TryGetValue(stage, out var d) ? Joined(string.Join('|', d)) : null;
+                var list = uses.Where(u => u.Count >= minUses && Joined(u.Materials) != dominant).Select(u => Joined(u.Materials)).ToArray();   // "" = default material (e.g. Sanctuary's unpainted sunken floors)
+                if (list.Length > 0) outRow[stage] = list;
+            }
+            if (outRow.Count > 0) variants["variant:" + mesh] = outRow;
+        }
+        return variants;
     }
 
     public static string Json<T>(T value) => JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true });

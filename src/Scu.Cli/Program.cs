@@ -104,8 +104,10 @@ switch (args[0])
         var survey = LookSurvey.Run(args[1]);
         File.WriteAllText(args[2], LookSurvey.Json(survey));
         var table = LookSurvey.Dominant(survey);
+        var output = new Dictionary<string, Dictionary<string, string[]>>(table);
+        foreach (var (key, row) in LookSurvey.Variants(survey, table)) output[key] = row;
         var tablePath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[2]))!, "SCULooks.json");
-        File.WriteAllText(tablePath, LookSurvey.Json(table));
+        File.WriteAllText(tablePath, LookSurvey.Json(output));
         Console.WriteLine($"meshes={survey.Count} -> {args[2]}; look table meshes={table.Count} -> {tablePath}");
         return 0;
     }
@@ -118,15 +120,18 @@ switch (args[0])
         var mapsDir = Path.Combine(args[3], "rooms");
         var results = new List<RoomSplitResult>();
         foreach (var src in args[1].Split(';', StringSplitOptions.RemoveEmptyEntries))
-        foreach (var slot in args[2] == "all" ? HostComposer.Roots(Asset.Load(src)).Keys.OrderBy(k => k).ToList() : args[2].Split(',').ToList())
+        foreach (var slot in args[2] == "all"
+            ? HostComposer.Roots(Asset.Load(src)).Keys.OrderBy(k => k)
+                .Concat(RoomSplit.Spaces.Where(s => s.Map == Path.GetFileNameWithoutExtension(src)).Select(s => "space:" + s.Room)).ToList()
+            : args[2].Split(',').ToList())
         {
             var sw = Stopwatch.StartNew();
-            var r = RoomSplit.Run(src, slot, mapsDir);
+            var r = RoomSplit.RunJob(src, slot, mapsDir);
             results.Add(r);
             Console.WriteLine($"{r.Package}: actors={r.RoomActors} exports={r.Exports} removed={r.RemovedExports} at=({r.X:F0},{r.Y:F0},{r.Z:F0}) yaw={r.Yaw:F0} nulledRefs={r.NulledRefs} " +
                 $"umap={new FileInfo(r.Umap).Length / 1024}KB uexp={new FileInfo(r.Uexp).Length / 1024}KB {sw.Elapsed.TotalSeconds:F1}s");
             foreach (var s in r.NulledSamples) Console.WriteLine("    nulled " + s);
-            Console.WriteLine($"    look ({r.SourceStage}): " + string.Join(" ", r.Looks.Select(kv => $"{kv.Key}={kv.Value.Count}")));
+            Console.WriteLine($"    look ({r.SourceStage}): " + string.Join(" ", r.Looks.Select(kv => $"{kv.Key}={kv.Value.Count}")) + (r.KeepLook.Count > 0 ? $" keepLook={r.KeepLook.Count}" : ""));
         }
         var manifest = Path.Combine(args[3], "rooms.json");
         File.WriteAllText(manifest, RoomSplit.ManifestJson(results));

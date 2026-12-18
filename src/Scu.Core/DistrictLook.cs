@@ -47,7 +47,7 @@ public static class DistrictLook
         ["JinjyaWall_3"] = new[] { (Lattice, "lattice"), (Plaster, "panel"), (Plaster, "panel"), (Frame, "frame") },
         ["JinjyaWall_4"] = new[] { (Plaster, "panel"), (Frame, "frame") },
         ["JinjyaWall_5"] = new[] { (Frame, "frame"), (Plaster, "panel"), (Frame, "frame"), (Bamboo, "bamboo") },
-        ["Zashikirou_Wall"] = new[] { (Wood, "panel") },
+        ["Zashikirou_Wall"] = new[] { (Wood, "frame") },   // lattice: takes the stage's frame material, not the panel's
     };
 
     /// <summary>SCU (room umaps): material slot roles of the wall meshes (mesh short name -> per slot (default material, role)).</summary>
