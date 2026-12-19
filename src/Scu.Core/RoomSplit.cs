@@ -221,11 +221,12 @@ public static class RoomSplit
                 Require(-a.Imports.Count <= v && v <= a.Exports.Count, "invalid package index");
 
         // own-stage look for doors and shelves, per host stage (the door BPs recolor themselves to the host stage on BeginPlay)
-        var sourceStage = HostComposer.Assets.First(kv => kv.Value == basePackage).Key;
+        // 외연(DLCMap)은 섞지 않으므로 다른 맵 외형 표가 필요 없다
+        var sourceStage = HostComposer.Assets.FirstOrDefault(kv => kv.Value == basePackage).Key ?? (basePackage == "DLCMap" ? "dlc" : throw new InvalidOperationException("unknown base map " + basePackage));
         var finalLevel = (LevelExport)a.Export(move[ids.Level]);
         var roomActors = finalLevel.Actors.Where(p => p.Index > 0).Select(p => p.Index).ToList();
         var looks = new Dictionary<string, List<LookTarget>>();
-        foreach (var host in HostComposer.Assets.Keys.Where(h => h != sourceStage))
+        foreach (var host in HostComposer.Assets.Keys.Where(h => h != sourceStage && sourceStage != "dlc"))
         {
             var list = new List<LookTarget>();
             foreach (var (component, slots) in DistrictLook.RuntimeTargetsFor(a, roomActors, sourceStage, host).OrderBy(kv => kv.Key))
@@ -458,13 +459,17 @@ public static class RoomSplit
     /// Every district of every base map found under <paramref name="randomizerRoot"/>/extracted, packed into one pak that replaces no game file,
     /// plus the manifest SUC reads (root positions, own-stage looks). Returns the rooms in manifest order.
     /// </summary>
-    public static List<RoomSplitResult> BuildAll(string randomizerRoot, string workDir, string pakPath, string manifestPath, Action<int, int>? progress = null)
+    public static List<RoomSplitResult> BuildAll(string randomizerRoot, string workDir, string pakPath, string manifestPath, Action<int, int>? progress = null, string? gameRoot = null)
     {
         var mapDir = Path.Combine(randomizerRoot, "extracted", PakTools.MapDirectory.Replace('/', Path.DirectorySeparatorChar));
         var jobs = new List<(string Src, string Slot)>();
-        foreach (var name in BaseMaps)
+        var sources = BaseMaps.Select(name => Path.Combine(mapDir, name + ".umap")).ToList();
+        // 외연(DLC): 따로 된 KagerohDLC.pak에 있다(DLC가 없으면 건너뛴다). 섞지 않고 격자 크기 늘리기의 사본에만 쓴다
+        var dlc = gameRoot != null ? ExtractDlcMap(randomizerRoot, gameRoot, Path.Combine(workDir, "dlc")) : null;
+        if (dlc != null) sources.Add(dlc);
+        foreach (var src in sources)
         {
-            var src = Path.Combine(mapDir, name + ".umap");
+            var name = Path.GetFileNameWithoutExtension(src);
             if (!File.Exists(src)) continue;
             foreach (var slot in HostComposer.Roots(Asset.Load(src)).Keys.OrderBy(k => k, StringComparer.Ordinal)) jobs.Add((src, slot));
             foreach (var space in Spaces.Where(s => s.Map == name)) jobs.Add((src, "space:" + space.Room));
@@ -487,6 +492,20 @@ public static class RoomSplit
         }
         PakTools.PackMaps(randomizerRoot, pakPath, files, Path.Combine(workDir, "rooms-stage"));
         return results.ToList();
+    }
+
+    public const string DlcPakRelative = "Kageroh/Content/Paks/KagerohDLC.pak";
+    public const string DlcMapEntry = "Kageroh/Content/DLC/DLCMap";
+
+    /// <summary>DLCMap.umap/.uexp from the game's DLC pak into <paramref name="dir"/>; null when the DLC is not installed or extraction failed.</summary>
+    public static string? ExtractDlcMap(string randomizerRoot, string gameRoot, string dir)
+    {
+        var pak = Path.Combine(gameRoot, DlcPakRelative);
+        if (!File.Exists(pak)) return null;
+        var umap = Path.Combine(dir, "DLCMap.umap");
+        foreach (var ext in new[] { ".umap", ".uexp" })
+            if (!PakTools.Extract(randomizerRoot, pak, DlcMapEntry + ext, Path.Combine(dir, "DLCMap" + ext))) return null;
+        return umap;
     }
 
     /// <summary>One split job: a room slot ("X3") or an off-grid space ("space:X3").</summary>

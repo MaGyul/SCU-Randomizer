@@ -232,7 +232,7 @@ public static class Builder
                 var finalRooms = Path.Combine(o.Out, RoomSplit.PakName);
                 var manifest = Path.Combine(o.Out, RoomSplit.ManifestName);
                 var list = RoomSplit.BuildAll(o.Randomizer, Path.Combine(work, "grid"), finalRooms, manifest,
-                    (n, total) => Emit("progress", ("stage", "rooms"), ("message", $"격자 구역 {n}/{total}"), ("percent", 98), ("detail", $"{n}/{total}")));
+                    (n, total) => Emit("progress", ("stage", "rooms"), ("message", $"격자 구역 {n}/{total}"), ("percent", 98), ("detail", $"{n}/{total}")), o.Game);
                 roomsPak = JsonSerializer.SerializeToNode(new { pak = finalRooms, sha256 = Sha(finalRooms), size = new FileInfo(finalRooms).Length, manifest, count = list.Count });
             }
             var original = (JsonObject)made["original"]!;
