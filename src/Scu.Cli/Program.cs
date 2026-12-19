@@ -270,6 +270,7 @@ switch (args[0])
     {
         // scu build --randomizer <dir> --game <dir> --out <dir> [--cache dir] [--stages a,b] [--bases cicada,..] [--profiles original] [--parallel n] [--work dir] [--keep-work] [--base-maps dir] [--rooms]
         // --rooms: also the grid room pak (Kageroh-SCURooms_0_P.pak) and its manifest (SCURooms.json) in --out
+        // --rooms-only: only the grid room pak (+ the difficulty paks with --profiles ...,transcendent), not the extra-district map patch
         string Opt(string name, string? fallback = null)
         {
             int i = Array.IndexOf(args, name);
@@ -281,7 +282,8 @@ switch (args[0])
         return Builder.Run(new BuildOptions(Opt("--randomizer"), Opt("--game"), Opt("--out"),
             List(Opt("--stages", string.Join(',', Builder.AllStages))), bases, List(Opt("--profiles", "original")),
             args.Contains("--work") ? Opt("--work") : null, args.Contains("--keep-work"), int.Parse(Opt("--parallel", "1")), !args.Contains("--no-validate"), args.Contains("--strict-verify"),
-            args.Contains("--cache") ? Opt("--cache") : null, args.Contains("--base-maps") ? Opt("--base-maps") : null, args.Contains("--rooms")));
+            args.Contains("--cache") ? Opt("--cache") : null, args.Contains("--base-maps") ? Opt("--base-maps") : null,
+            args.Contains("--rooms") || args.Contains("--rooms-only"), args.Contains("--rooms-only")));
     }
     case "multi-pack":
     {

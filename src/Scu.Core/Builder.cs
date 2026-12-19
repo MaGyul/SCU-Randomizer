@@ -7,7 +7,7 @@ namespace Scu.Core;
 
 public sealed record BuildOptions(string Randomizer, string Game, string Out, string[] Stages, string[] Bases, string[] Profiles,
     string? Work = null, bool KeepWork = false, int Parallel = 1, bool Validate = true, bool StrictVerify = false, string? Cache = null,
-    string? BaseMaps = null, bool Rooms = false);
+    string? BaseMaps = null, bool Rooms = false, bool RoomsOnly = false);
 
 public sealed class BuildException : Exception
 {
@@ -97,6 +97,7 @@ public static class Builder
             Directory.CreateDirectory(work);
             var inputs = CheckInputs(o, shipped);
             var cache = Path.Combine(work, "cache");
+            if (o.RoomsOnly) return RunRoomsOnly(o, work, started);
 
             // ---- merge (composer.build) ----
             Progress("merge", "구역 묶음과 참조 검사", 15);
@@ -272,6 +273,40 @@ public static class Builder
             Console.Error.WriteLine(e);
             return 1;
         }
+    }
+
+    /// <summary>
+    /// --rooms-only (SCU 2.4.0~): only the grid room pak and, with the transcendent profile, the difficulty paks. The extra-district map patch
+    /// (Kageroh-SCUMapShuffle*_P.pak, overwrites the game's maps) is not made: the room pak replaces it. The difficulty paks come straight from the rules pak.
+    /// </summary>
+    static int RunRoomsOnly(BuildOptions o, string work, Stopwatch started)
+    {
+        JsonNode? difficultyPak = null, difficultyMapsPak = null;
+        if (o.Profiles.Contains("transcendent"))
+        {
+            Progress("difficulty", "초월자 난이도 에셋 만드는 중", 20);
+            var rules = DifficultyRules.Load(o.Randomizer);
+            rules.CheckIntegrity();
+            var (dp, dm) = rules.BuildPaks(o.Out, work);
+            difficultyPak = JsonSerializer.SerializeToNode(new { pak = dp.Pak, sha256 = dp.Sha256, size = dp.Size, members = dp.Members, rulesRevision = dp.RulesRevision });
+            difficultyMapsPak = JsonSerializer.SerializeToNode(new { pak = dm.Pak, sha256 = dm.Sha256, size = dm.Size, members = dm.Members, rulesRevision = dm.RulesRevision });
+        }
+        Progress("rooms", "격자 구역 만드는 중", 25);
+        var finalRooms = Path.Combine(o.Out, RoomSplit.PakName);
+        var manifest = Path.Combine(o.Out, RoomSplit.ManifestName);
+        var list = RoomSplit.BuildAll(o.Randomizer, Path.Combine(work, "grid"), finalRooms, manifest,
+            (n, total) => Emit("progress", ("stage", "rooms"), ("message", $"격자 구역 {n}/{total}"), ("percent", 25 + 73 * n / total), ("detail", $"{n}/{total}")), o.Game);
+        var roomsPak = JsonSerializer.SerializeToNode(new { pak = finalRooms, sha256 = Sha(finalRooms), size = new FileInfo(finalRooms).Length, manifest, count = list.Count });
+        var result = new JsonObject
+        {
+            ["ok"] = true, ["roomsOnly"] = true, ["difficultyPak"] = difficultyPak, ["difficultyMapsPak"] = difficultyMapsPak, ["roomsPak"] = roomsPak,
+            ["randomizerRelease"] = ReadRelease(o.Randomizer), ["seconds"] = Math.Round(started.Elapsed.TotalSeconds, 1),
+        };
+        File.WriteAllText(Path.Combine(o.Out, "result.json"), result.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        Console.Out.WriteLine(new JsonObject(result.Select(kv => KeyValuePair.Create(kv.Key, kv.Value?.DeepClone()))) { ["event"] = "done" }.ToJsonString());
+        Console.Out.Flush();
+        if (!o.KeepWork) try { FsUtil.DeleteTreeWithRetry(work); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+        return 0;
     }
 
     static void Fail(BuildOptions o, string code, string message, string? trace = null)
