@@ -83,19 +83,23 @@ public sealed class DifficultyRules
         }
         if (!required.IsSubsetOf(moved) || !(moved.Except(required).Count() == 0 || moved.Except(required).ToHashSet().SetEquals(optional)))
             throw new BuildException("build_failed", "초월자 규칙 pak의 기본 맵 구성이 예상과 다릅니다.");
+        // 0.40.0~: transcendent also in the Magatama Challenge and Custom Game, and the menu's difficulty names say so
+        int gates = LevelGate.PatchTree(tree), mapGates = LevelGate.PatchTree(mapsTree);
+        if (gates == 0 || mapGates == 0) throw new BuildException("build_failed", "초월자 규칙에서 난이도 갈림길을 찾지 못했습니다.");
+        int texts = LevelGate.WriteText(Root, tree);
         var infos = new List<PakInfo>();
-        foreach (var (name, folder) in new[] { (DifficultyPakName, tree), (DifficultyMapsPakName, mapsTree) })
+        foreach (var (name, folder, count, menu) in new[] { (DifficultyPakName, tree, gates, texts), (DifficultyMapsPakName, mapsTree, mapGates, 0) })
         {
             var pak = Path.Combine(outDirectory, name);
             if (File.Exists(pak)) File.Delete(pak);
             PakTools.Pack(Root, folder, pak);
             using var f = File.OpenRead(pak);
             infos.Add(new PakInfo(pak, Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant(), new FileInfo(pak).Length,
-                PakTools.HashList(Root, pak).Count, ManifestRevision));
+                PakTools.HashList(Root, pak).Count, ManifestRevision, count, menu));
         }
         FsUtil.DeleteTreeWithRetry(tree); FsUtil.DeleteTreeWithRetry(mapsTree);
         return (infos[0], infos[1]);
     }
 }
 
-public sealed record PakInfo(string Pak, string Sha256, long Size, int Members, string RulesRevision);
+public sealed record PakInfo(string Pak, string Sha256, long Size, int Members, string RulesRevision, int Gates, int MenuTexts);

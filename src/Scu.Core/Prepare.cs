@@ -114,6 +114,17 @@ public static class Prepare
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
             File.Copy(from, to, true);
         }
+        // optional (randomizer 0.40.1~): the menu texts of the transcendent difficulty; mirrored, so older data leaves none behind
+        var textFrom = Path.Combine(shippedRoot, LevelGate.TextDirectory.Replace('/', Path.DirectorySeparatorChar));
+        var textTo = Path.Combine(cacheRoot, LevelGate.TextDirectory.Replace('/', Path.DirectorySeparatorChar));
+        FsUtil.DeleteTreeWithRetry(textTo);
+        if (!Directory.Exists(textFrom)) return;
+        foreach (var file in Directory.EnumerateFiles(textFrom, "*", SearchOption.AllDirectories))
+        {
+            var to = Path.Combine(textTo, Path.GetRelativePath(textFrom, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(file, to, true);
+        }
     }
 
     public static void Run(string root, string game, Action<string> note, string? shippedRoot = null)

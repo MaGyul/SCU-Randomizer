@@ -33,6 +33,7 @@
 | `app/local-map-recipes/recipe.json` | 사용자 게임에서 준비 맵과 JSON 문서를 만드는 레시피 |
 | `app/local-templates/rules.template.bin` | 초월자 규칙 pak 템플릿 |
 | `app/difficulty-assets/catalog.json`, `20261011-v100/manifest.json` | 난이도 자료 정보 |
+| `app/difficulty-assets/transcendent-text/` | (선택, 랜더마이저 0.40.1~) 초월자일 때 게임 메뉴의 난이도 이름·설명. 없으면 이름은 원래대로 둡니다 |
 | `app/updates/sanctuary-LT/all/event-plan.json`, `donor-preflight.json` | 성역 2·3갈래 계획 |
 
 파이썬 런타임, `.py`, `UAssetGUI`, `dotnet` 폴더 등 나머지는 필요 없습니다. 배포할 때는 위 파일에 Four9의 안내문(`사용 방법.txt` 등)과 `licenses/` 를 함께 두세요.
@@ -108,6 +109,7 @@ randomizer/
 | `RetainHost.cs` | 호스트 방을 남기고 가져오기 (`scu_retain_host.transplant_retain`) |
 | `DistrictLook.cs`, `StyleRuntime.cs` | 문·선반 외형과 런타임 도우미 (`wall_styles`, `district_style_runtime`) |
 | `HostSerialization.cs`, `PakTools.cs`, `DifficultyRules.cs` | 저장·재파싱·pak·초월자 규칙 |
+| `LevelGate.cs` | 초월자를 곡옥 챌린지·커스텀 게임에서도 쓰게 난이도 갈림길을 바꾸고 메뉴 글자를 더함 (`level_gate`, 랜더마이저 0.40.4) |
 | `PackageValidator.cs` | 구조 검증 |
 | `Names.cs`, `DeepClone.cs`, `ObjectWalker.cs`, `Refs.cs`, `AssetCache.cs` | 이름 처리, 복제, 참조 재작성, 미리 읽기 |
 

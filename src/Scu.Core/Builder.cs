@@ -207,6 +207,7 @@ public static class Builder
             var members = new List<string>();
             foreach (var (profile, files) in packFiles)
             {
+                if (profile == "transcendent") foreach (var uexp in files.Values.Where(f => f.EndsWith(".uexp"))) LevelGate.PatchFile(uexp);
                 var pak = Path.Combine(work, "maps", profile, "Kageroh-MixedSelector_0_P.pak");
                 PakTools.PackMaps(o.Randomizer, pak, files, Path.Combine(work, "maps", profile, "s"));
                 Progress("verify", "결과 pak 검사", 97);
@@ -222,8 +223,8 @@ public static class Builder
             {
                 Progress("difficulty", "초월자 난이도 에셋 만드는 중", 98);
                 var (dp, dm) = rules.BuildPaks(o.Out, work);
-                difficultyPak = JsonSerializer.SerializeToNode(new { pak = dp.Pak, sha256 = dp.Sha256, size = dp.Size, members = dp.Members, rulesRevision = dp.RulesRevision });
-                difficultyMapsPak = JsonSerializer.SerializeToNode(new { pak = dm.Pak, sha256 = dm.Sha256, size = dm.Size, members = dm.Members, rulesRevision = dm.RulesRevision });
+                difficultyPak = JsonSerializer.SerializeToNode(new { pak = dp.Pak, sha256 = dp.Sha256, size = dp.Size, members = dp.Members, rulesRevision = dp.RulesRevision, gates = dp.Gates, menuTexts = dp.MenuTexts });
+                difficultyMapsPak = JsonSerializer.SerializeToNode(new { pak = dm.Pak, sha256 = dm.Sha256, size = dm.Size, members = dm.Members, rulesRevision = dm.RulesRevision, gates = dm.Gates });
             }
             // grid rooms (SUC map shuffle grid copies): every district of the base maps as its own level package, in a pak that replaces no game file
             JsonNode? roomsPak = null;
@@ -288,8 +289,8 @@ public static class Builder
             var rules = DifficultyRules.Load(o.Randomizer);
             rules.CheckIntegrity();
             var (dp, dm) = rules.BuildPaks(o.Out, work);
-            difficultyPak = JsonSerializer.SerializeToNode(new { pak = dp.Pak, sha256 = dp.Sha256, size = dp.Size, members = dp.Members, rulesRevision = dp.RulesRevision });
-            difficultyMapsPak = JsonSerializer.SerializeToNode(new { pak = dm.Pak, sha256 = dm.Sha256, size = dm.Size, members = dm.Members, rulesRevision = dm.RulesRevision });
+            difficultyPak = JsonSerializer.SerializeToNode(new { pak = dp.Pak, sha256 = dp.Sha256, size = dp.Size, members = dp.Members, rulesRevision = dp.RulesRevision, gates = dp.Gates, menuTexts = dp.MenuTexts });
+            difficultyMapsPak = JsonSerializer.SerializeToNode(new { pak = dm.Pak, sha256 = dm.Sha256, size = dm.Size, members = dm.Members, rulesRevision = dm.RulesRevision, gates = dm.Gates });
         }
         Progress("rooms", "격자 구역 만드는 중", 25);
         var finalRooms = Path.Combine(o.Out, RoomSplit.PakName);
