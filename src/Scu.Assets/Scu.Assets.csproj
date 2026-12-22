@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 구역 에디터용 에셋 추출기 (Scu.Assets.exe). CUE4Parse가 .NET 10 전용이라 Scu.Cli(net8.0)와 따로 둔다.
+       유저 PC의 게임 pak에서 메시·텍스처 캐시, 구역 템플릿, 구역 규칙을 만든다. 결과물은 배포하지 않는다. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Scu.Assets</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CUE4Parse" Version="1.2.2.202612" />
+    <PackageReference Include="CUE4Parse-Conversion" Version="1.2.2.202612" />
+    <!-- CUE4Parse-Conversion이 3.1.12로 고정한 ImageSharp에는 알려진 취약점이 있고, 이 도구가 쓰는 경로에서는 필요 없다.
+         고친 판으로 올리고, 배포 파일에는 넣지 않는다(텍스처는 SkiaSharp로 다룬다) -->
+    <PackageReference Include="SixLabors.ImageSharp" Version="3.2.0" ExcludeAssets="all" PrivateAssets="all" NoWarn="NU1608" />
+  </ItemGroup>
+  <!-- 배포 파일 하나에 고지문까지 넣는다. `Scu.Assets licenses`로 출력한다. gen_notices.py로 만든다 -->
+  <ItemGroup>
+    <EmbeddedResource Include="THIRD-PARTY-NOTICES.txt" LogicalName="THIRD-PARTY-NOTICES.txt" />
+  </ItemGroup>
+
+</Project>
