@@ -80,6 +80,13 @@ public static class MeshCache {
                     foreach (var mat in p["materials"]?.AsArray() ?? []) if ((string?)mat is { } mp) materialPaths.Add(mp);
                 }
                 var bp = new JsonObject { ["parts"] = parts };
+                if (Spawned.Parts(game, cls) is { } spawn) {
+                    bp["spawn"] = spawn;
+                    foreach (var p in spawn) {
+                        if ((string?)p!["mesh"] is { } sm) meshes.Add(sm);
+                        if ((string?)p["decal"] is { } dm) materialPaths.Add(dm);
+                    }
+                }
                 var variants = Variants(game, cls, bpActors.GetValueOrDefault(cls) ?? [], notes, out var inputs);
                 SkeletalPose.AddVariants(game, cls, parts, variants, inputs);
                 if (variants.Count > 0) {
@@ -141,8 +148,10 @@ public static class MeshCache {
                     ? sm.RenderData?.LODs?.FirstOrDefault()?.Sections?.Select(s => s.MaterialIndex).ToArray()
                     : sk!.LODModels?.FirstOrDefault()?.Sections?.Select(s => (int)s.MaterialIndex).ToArray();
                 var rawBytes = File.ReadAllBytes(rawGlb);
-                if (sk != null) rawBytes = SkeletalPose.Bake(game, sk, rawBytes, path.Contains('#') ? path.Split('#')[1] : null);
-                var stripped = Glb.Strip(rawBytes, sections, slots.Length);
+                var clip = SkeletalPose.IsClip(path);
+                if (sk != null) rawBytes = clip ? SkeletalPose.Animate(game, sk, rawBytes, path) : SkeletalPose.Bake(game, sk, rawBytes, path.Contains('#') ? path.Split('#')[1] : null);
+                var stripped = Glb.Strip(rawBytes, sections, slots.Length, clip);
+                if (clip) entry["animated"] = true;
                 if (stripped.BySlot) {
                     foreach (var s in slots) if (s != null) materialPaths.Add(s);
                     entry["slots"] = new JsonArray(slots.Select(s => (JsonNode?)s).ToArray());
@@ -183,7 +192,8 @@ public static class MeshCache {
                     var decoded = TextureDecoder.Decode(t2, Options, CancellationToken.None);
                     if (decoded != null) {
                         using var bmp = TextureEncoder.ToSkBitmap(decoded);
-                        using var img = SKImage.FromBitmap(bmp);
+                        using var masked = mat.GetOrDefault<FName>("MaterialDomain").Text == "MD_DeferredDecal" ? WithOpacity(bmp, prm) : null;
+                        using var img = SKImage.FromBitmap(masked ?? bmp);
                         using var png = img.Encode(SKEncodedImageFormat.Png, 100);
                         me["texture"] = "textures/" + SaveTexture(png.ToArray(), texDir, maxTexture, st);
                     }
@@ -229,6 +239,18 @@ public static class MeshCache {
         var notColor = new System.Text.RegularExpressions.Regex(@"(normal|_n$|rough|_r$|_m$|mask|_h$|height|ambient|_ao|occlusion|metal|spec|noise|emiss)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         foreach (var k in names) if (!notColor.IsMatch(k) && Load(k) is { } r) return r;
         return null;
+    }
+
+    /// <summary>데칼은 모양이 따로 있는 불투명도 텍스처로 정해진다. 색 텍스처의 알파에 넣는다</summary>
+    static SKBitmap WithOpacity(SKBitmap color, CMaterialParams2 prm) {
+        var result = color.Copy(SKColorType.Rgba8888);
+        var name = prm.Textures.Keys.FirstOrDefault(k => k.Contains("Opacity", StringComparison.OrdinalIgnoreCase));
+        if (name == null || prm.Textures[name].Load() is not UTexture2D texture || TextureDecoder.Decode(texture, Options, CancellationToken.None) is not { } decoded) return result;
+        using var opacity = TextureEncoder.ToSkBitmap(decoded);
+        for (int y = 0; y < result.Height; y++)
+            for (int x = 0; x < result.Width; x++)
+                result.SetPixel(x, y, result.GetPixel(x, y).WithAlpha(opacity.GetPixel(x * opacity.Width / result.Width, y * opacity.Height / result.Height).Red));
+        return result;
     }
 
     static readonly ExportOptions Options = new(meshFormat: EMeshFormat.Gltf2, textureFormat: ETextureFormat.Png, exportMaterials: true);
@@ -353,7 +375,7 @@ public static class MeshCache {
         return names;
     }
 
-    static string FullName(FPackageIndex idx) {
+    internal static string FullName(FPackageIndex idx) {
         var chain = new List<string>();
         for (var x = idx.ResolvedObject; x != null; x = x.Outer) chain.Add(x.Name.Text);
         chain.Reverse();

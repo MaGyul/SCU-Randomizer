@@ -10,8 +10,8 @@ using CUE4Parse_Conversion.Animations;
 namespace Scu.Assets;
 
 /// <summary>
-/// 스켈레탈 메시(레버, 벌레)를 움직이지 않는 메시로 굳힌다. 뷰어는 뼈를 다루지 않는다.
-/// 자세가 애니메이션 BP로 정해지는 BP는 Poses에 적는다(지금은 레버뿐이다).
+/// 스켈레탈 메시(레버)를 움직이지 않는 메시로 굳힌다. 자세가 애니메이션 BP로 정해지는 BP는 Rules에 적는다(지금은 레버뿐이다).
+/// Clips에 있는 것(스포너가 내는 배회자와 벌레)은 뼈와 애니메이션을 남겨 뷰어에서 움직인다.
 /// </summary>
 public static class SkeletalPose {
     /// <summary>bool 변수 값에 따라 애니메이션 첫 프레임 자세를 고른다</summary>
@@ -27,6 +27,15 @@ public static class SkeletalPose {
         ["/Game/Props/GimikRaver/GimikRaver.GimikRaver#Up"] = "/Game/Props/GimikRaver/GimikRaver_Down.GimikRaver_Down",
         ["/Game/Props/GimikRaver/GimikRaver.GimikRaver#Down"] = "/Game/Props/GimikRaver/GimikRaver_Up.GimikRaver_Up",
     };
+
+    /// <summary>"메시#동작"의 동작 이름 -> 되풀이할 애니메이션. 그 메시를 쓰는 애니메이션 BP가 가만히 있을 때 트는 것이다</summary>
+    static readonly Dictionary<string, string> Clips = new() {
+        ["/Game/Charactor/CryingGirl/CryingGirl.CryingGirl#Crying"] = "/Game/Charactor/CryingGirl/CryingGirl_Anim_Crying.CryingGirl_Anim_Crying",
+        ["/Game/Charactor/Bug_Warm/Worm.Worm#Uneune"] = "/Game/Charactor/Bug_Warm/Worm_Anim_Uneune.Worm_Anim_Uneune",
+        ["/Game/Charactor/Bug_Fly/MenBug.MenBug#Waiting"] = "/Game/Charactor/Bug_Fly/MenBug_Anim_Waiting.MenBug_Anim_Waiting",
+    };
+
+    public static bool IsClip(string path) => Clips.ContainsKey(path);
 
     /// <summary>자세 규칙이 있는 BP면 기본 자세를 부품에 넣고, 변수 값별 변형을 더한다</summary>
     public static void AddVariants(GameFiles game, string cls, JsonArray parts, JsonArray variants, JsonObject inputs) {
@@ -98,6 +107,73 @@ public static class SkeletalPose {
         json.Remove("skins");
         json.Remove("animations");
         return Write(json, bin);
+    }
+
+    /// <summary>1초에 담는 자세 수. 사이는 뷰어가 잇는다</summary>
+    const int SamplesPerSecond = 20;
+
+    /// <summary>GLB에 애니메이션(clip: "메시#동작")을 넣는다. 뼈와 가중치는 CUE4Parse가 만든 것을 그대로 쓴다</summary>
+    public static byte[] Animate(GameFiles game, USkeletalMesh mesh, byte[] glb, string clip) {
+        int jsonLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12));
+        var json = JsonNode.Parse(Encoding.UTF8.GetString(glb, 20, jsonLen))!.AsObject();
+        using var bin = new MemoryStream();
+        bin.Write(glb.AsSpan(20 + jsonLen + 8));
+        var nodes = json["nodes"]!.AsArray();
+        var joints = json["skins"]![0]!["joints"]!.AsArray().Select(j => (int)j!).ToArray();
+        var nodeOf = joints.ToDictionary(j => (string)nodes[j]!["name"]!, j => j);
+
+        var anim = game.Provider.LoadPackageObject<UAnimSequence>(Clips[clip]);
+        var skeleton = anim.Skeleton!.Load<USkeleton>()!;
+        var sequence = AnimConverter.ConvertAnims(skeleton, anim).Sequences[0];
+        var length = anim.SequenceLength;
+        var count = Math.Max(2, (int)Math.Ceiling(length * SamplesPerSecond) + 1);
+
+        int AddAccessor(float[] values, string type, int width) {
+            while (bin.Length % 4 != 0) bin.WriteByte(0);
+            json["bufferViews"]!.AsArray().Add(new JsonObject { ["buffer"] = 0, ["byteOffset"] = (int)bin.Length, ["byteLength"] = values.Length * 4 });
+            foreach (var v in values) bin.Write(BitConverter.GetBytes(v));
+            var acc = new JsonObject { ["bufferView"] = json["bufferViews"]!.AsArray().Count - 1, ["componentType"] = 5126, ["count"] = values.Length / width, ["type"] = type };
+            if (width == 1) { acc["min"] = new JsonArray(values.Min()); acc["max"] = new JsonArray(values.Max()); }
+            json["accessors"]!.AsArray().Add(acc);
+            return json["accessors"]!.AsArray().Count - 1;
+        }
+
+        var times = AddAccessor(Enumerable.Range(0, count).Select(i => length * i / (count - 1)).ToArray(), "SCALAR", 1);
+        var samplers = new JsonArray();
+        var channels = new JsonArray();
+        var bones = skeleton.ReferenceSkeleton.FinalRefBoneInfo;
+        for (int b = 0; b < bones.Length; b++) {
+            if (!nodeOf.TryGetValue(bones[b].Name.Text, out var node) || !sequence.Tracks[b].HasKeys()) continue;
+            var rot = new float[count * 4];
+            var pos = new float[count * 3];
+            for (int i = 0; i < count; i++) {
+                var q = FQuat.Identity;
+                var p = new FVector(0, 0, 0);
+                var s = new FVector(1, 1, 1);
+                sequence.Tracks[b].GetBoneTransform((sequence.NumFrames - 1) * i / (float)(count - 1), sequence.NumFrames, ref q, ref p, ref s);
+                q.Normalize();
+                // GLB는 (x, z, y) * 0.01 이다. 축 둘을 바꾸면 방향이 뒤집히므로 회전축의 부호도 바뀐다
+                float[] r = [-q.X, -q.Z, -q.Y, q.W];
+                // 이웃한 자세와 반대쪽 표현이면 먼 길로 돈다
+                if (i > 0 && Enumerable.Range(0, 4).Sum(k => r[k] * rot[(i - 1) * 4 + k]) < 0) for (int k = 0; k < 4; k++) r[k] = -r[k];
+                r.CopyTo(rot, i * 4);
+                pos[i * 3] = p.X / 100; pos[i * 3 + 1] = p.Z / 100; pos[i * 3 + 2] = p.Y / 100;
+            }
+            void Channel(string path, float[] values, string type, int width) {
+                // 움직이지 않으면 뼈의 자세로만 둔다
+                if (Enumerable.Range(0, values.Length).All(i => Math.Abs(values[i] - values[i % width]) < 1e-5f)) {
+                    nodes[node]![path] = new JsonArray(values.Take(width).Select(v => (JsonNode?)v).ToArray());
+                    return;
+                }
+                samplers.Add(new JsonObject { ["input"] = times, ["output"] = AddAccessor(values, type, width) });
+                channels.Add(new JsonObject { ["sampler"] = samplers.Count - 1, ["target"] = new JsonObject { ["node"] = node, ["path"] = path } });
+            }
+            Channel("rotation", rot, "VEC4", 4);
+            Channel("translation", pos, "VEC3", 3);
+        }
+        if (channels.Count > 0) json["animations"] = new JsonArray(new JsonObject { ["name"] = clip[(clip.IndexOf('#') + 1)..], ["samplers"] = samplers, ["channels"] = channels });
+        json["buffers"]![0]!["byteLength"] = (int)bin.Length;
+        return Write(json, bin.ToArray());
     }
 
     /// <summary>뼈마다 원래 자세 -> 애니메이션 첫 프레임 자세로 옮기는 변환(메시 공간)</summary>

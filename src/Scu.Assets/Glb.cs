@@ -9,14 +9,16 @@ namespace Scu.Assets;
 /// - 정점 속성은 POSITION, NORMAL, TEXCOORD_0만 남긴다 (UE가 넣는 UV 1~7, 탄젠트, 정점 색은 뺀다)
 /// - 이미지·텍스처를 모두 빼고, 재질은 이름만 남긴다 (텍스처는 카탈로그가 이름으로 잇는다)
 /// - 쓰는 bufferView만 새 BIN에 모은다
+/// - keepSkin이면 뼈 가중치, 스킨, 애니메이션도 남긴다
 /// </summary>
 public static class Glb {
     public sealed record Stripped(byte[] Bytes, List<(string Name, byte[]? BaseColor)> Materials, bool BySlot);
 
     static readonly HashSet<string> KeepAttributes = ["POSITION", "NORMAL", "TEXCOORD_0"];
+    static readonly HashSet<string> SkinAttributes = ["JOINTS_0", "WEIGHTS_0"];
 
     /// <param name="primitiveSlots">프리미티브 순서대로 메시 재질 슬롯 번호 (LOD0 섹션의 MaterialIndex). 개수가 맞으면 재질을 슬롯별로 다시 짜서 이름을 "slot:N"으로 둔다</param>
-    public static Stripped Strip(byte[] glb, int[]? primitiveSlots = null, int slotCount = 0) {
+    public static Stripped Strip(byte[] glb, int[]? primitiveSlots = null, int slotCount = 0, bool keepSkin = false) {
         if (glb.Length < 20 || BinaryPrimitives.ReadUInt32LittleEndian(glb) != 0x46546C67) throw new InvalidDataException("not a glb");
         int jsonLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12));
         var json = JsonNode.Parse(Encoding.UTF8.GetString(glb, 20, jsonLen))!.AsObject();
@@ -77,7 +79,7 @@ public static class Glb {
             foreach (var prim in mesh!["primitives"]!.AsArray()) {
                 var attrs = prim!["attributes"]!.AsObject();
                 var keep = new JsonObject();
-                foreach (var (k, v) in attrs) if (KeepAttributes.Contains(k) && k != "TEXCOORD_0") keep[k] = MapAccessor((int)v!);
+                foreach (var (k, v) in attrs) if ((KeepAttributes.Contains(k) && k != "TEXCOORD_0") || (keepSkin && SkinAttributes.Contains(k))) keep[k] = MapAccessor((int)v!);
                 // UV0이 한 점으로 뭉친 메시(재질이 UV1을 쓰는 경우)는 처음으로 퍼진 UV 채널을 UV0으로 쓴다
                 for (int ch = 0; ch < 8; ch++) {
                     if (attrs[$"TEXCOORD_{ch}"] is not JsonNode uvNode) break;
@@ -90,6 +92,15 @@ public static class Glb {
                 if ((int?)prim["indices"] is { } ix) prim["indices"] = MapAccessor(ix);
                 prim.AsObject().Remove("targets");
             }
+        }
+        if (keepSkin) {
+            foreach (var skin in json["skins"]?.AsArray() ?? [])
+                if ((int?)skin!["inverseBindMatrices"] is { } ibm) skin["inverseBindMatrices"] = MapAccessor(ibm);
+            foreach (var anim in json["animations"]?.AsArray() ?? [])
+                foreach (var s in anim!["samplers"]!.AsArray()) {
+                    s!["input"] = MapAccessor((int)s["input"]!);
+                    s["output"] = MapAccessor((int)s["output"]!);
+                }
         }
         json["accessors"] = newAcc;
         json["bufferViews"] = newViews;

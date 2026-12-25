@@ -119,6 +119,13 @@ try {
             Dump.Package(game, Need("package"));
             return 0;
         }
+        case "dump-object": {
+            // 조사용: 패키지에서 이름이 맞는 export들의 저장된 속성
+            using var game = GameFiles.Open(Need("paks"));
+            foreach (var e in game.Provider.LoadPackage(Need("package")).GetExports().Where(e => opts["names"].Contains(e.Name)))
+                Console.WriteLine($"{e.ExportType} {e.Name}" + string.Concat(e.Properties.Select(p => $"\n  {p.Name.Text} = {Newtonsoft.Json.JsonConvert.SerializeObject(p.Tag?.GenericValue)}")));
+            return 0;
+        }
         case "export-room": {
             using var game = GameFiles.Open(Need("paks"));
             game.Provider.ReadScriptData = true;
